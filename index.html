@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#183B5B">
+  <title>Scanner QR - SIAP MEETING</title>
+  <style>
+    :root{font-family:Arial,Helvetica,sans-serif;color:#183B5B;background:#F5F8FC}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;padding:20px;display:flex;align-items:center;justify-content:center}
+    .wrap{width:min(100%,520px);background:#fff;border:1px solid #E2EAF2;border-radius:18px;padding:22px;box-shadow:0 12px 36px rgba(24,59,91,.09)}
+    .brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+    .logo{width:44px;height:44px;border-radius:12px;background:#EAF4FF;display:grid;place-items:center;font-size:23px;color:#0D83E8}
+    h1{font-size:20px;margin:0 0 4px}.sub{font-size:13px;color:#64748B;margin:0}
+    .notice{padding:12px 14px;border-radius:10px;background:#EAF4FF;color:#31516D;font-size:14px;line-height:1.5;margin:14px 0}
+    #reader{width:100%;overflow:hidden;border:1px solid #DCE6F0;border-radius:14px;min-height:120px}
+    #reader video{border-radius:12px}
+    .status{font-size:14px;line-height:1.5;margin:14px 0;color:#52657A;min-height:22px}
+    .status.error{color:#B42318}.status.ok{color:#067647}
+    .actions{display:flex;gap:10px;flex-wrap:wrap}
+    button{border:1px solid #D5E0EA;border-radius:10px;padding:12px 16px;font-size:15px;font-weight:600;background:#fff;color:#183B5B;cursor:pointer}
+    button.primary{background:#0D83E8;border-color:#0D83E8;color:#fff}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    .foot{font-size:12px;color:#718096;line-height:1.5;margin:16px 0 0}
+  </style>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+  <main class="wrap">
+    <div class="brand"><div class="logo">▦</div><div><h1>Scanner QR SIAP MEETING</h1><p class="sub">BPS Kabupaten Majalengka</p></div></div>
+    <div class="notice">Arahkan kamera ke QR Code resmi yang ditampilkan Admin/Panitia. Hasil pemindaian akan dikirim kembali ke halaman SIAP MEETING untuk diverifikasi.</div>
+    <div id="reader"></div>
+    <p id="status" class="status">Memeriksa kamera...</p>
+    <div class="actions">
+      <button id="start" class="primary" type="button">Aktifkan Kamera</button>
+      <button id="stop" type="button" disabled>Hentikan Kamera</button>
+      <button id="cancel" type="button">Kembali</button>
+    </div>
+    <p class="foot">Halaman ini hanya membaca isi QR. Validasi peserta, kegiatan, dan waktu pemindaian tetap dilakukan oleh server SIAP MEETING.</p>
+  </main>
+<script>
+(function(){
+  'use strict';
+  const params=new URLSearchParams(location.search);
+  const channel=params.get('channel')||'';
+  const targetOrigin=params.get('targetOrigin')||'';
+  const statusNode=document.getElementById('status');
+  const startBtn=document.getElementById('start');
+  const stopBtn=document.getElementById('stop');
+  const cancelBtn=document.getElementById('cancel');
+  let scanner=null, running=false, sent=false;
+  function status(message,type){statusNode.textContent=message;statusNode.className='status'+(type?' '+type:'');}
+  function sendToOpener(type,payload){
+    if(!window.opener||window.opener.closed){status('Halaman SIAP MEETING asal tidak ditemukan. Tutup halaman ini dan buka scanner dari tombol di aplikasi.','error');return false;}
+    if(!targetOrigin||new URL(targetOrigin).origin!==targetOrigin||!targetOrigin.startsWith('https://')){status('Alamat asal SIAP MEETING tidak valid. Buka ulang scanner dari aplikasi.','error');return false;}
+    window.opener.postMessage(Object.assign({type:type,channel:channel},payload||{}),targetOrigin);
+    return true;
+  }
+  function stopCamera(){
+    if(!scanner||!running){stopBtn.disabled=true;return Promise.resolve();}
+    return scanner.stop().catch(function(){}).then(function(){running=false;stopBtn.disabled=true;startBtn.disabled=false;status('Kamera dihentikan.');});
+  }
+  function scanSuccess(decodedText){
+    if(sent)return;
+    sent=true;
+    status('QR berhasil dibaca. Mengirim hasil ke SIAP MEETING...','ok');
+    stopCamera().then(function(){
+      const ok=sendToOpener('SIAP_MEETING_QR_RESULT',{qrToken:String(decodedText||'').trim()});
+      if(ok){status('QR terkirim. Anda dapat kembali ke halaman SIAP MEETING.','ok');setTimeout(function(){window.close();},900);}
+    });
+  }
+  function startCamera(){
+    if(!channel){status('Kode sesi tidak tersedia. Buka scanner dari tombol di SIAP MEETING.','error');return;}
+    if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){status('Browser tidak menyediakan akses kamera. Pastikan halaman dibuka melalui HTTPS menggunakan Chrome terbaru.','error');return;}
+    if(!window.Html5Qrcode){status('Library pemindai QR gagal dimuat. Periksa koneksi internet atau pemblokir konten, lalu muat ulang halaman.','error');return;}
+    startBtn.disabled=true;status('Meminta akses kamera...');
+    scanner=new Html5Qrcode('reader');
+    const config={fps:10,qrbox:{width:240,height:240},aspectRatio:1.0};
+    Html5Qrcode.getCameras().then(function(cameras){
+      if(!cameras||!cameras.length)throw new Error('Kamera tidak ditemukan pada perangkat.');
+      const rear=cameras.find(function(c){return /back|rear|environment|belakang/i.test(c.label||'');});
+      const selected=rear||cameras[cameras.length-1];
+      return scanner.start(selected.id,config,scanSuccess);
+    }).catch(function(firstError){
+      if(!scanner)throw firstError;
+      return scanner.start({facingMode:'environment'},config,scanSuccess).catch(function(secondError){throw secondError||firstError;});
+    }).then(function(){running=true;stopBtn.disabled=false;status('Kamera aktif. Arahkan ke QR Code kegiatan.','ok');}).catch(function(error){
+      running=false;startBtn.disabled=false;stopBtn.disabled=true;
+      const name=error&&error.name||'';
+      let msg=error&&error.message||'Kamera tidak dapat diaktifkan.';
+      if(name==='NotAllowedError'||name==='PermissionDeniedError')msg='Akses kamera untuk halaman scanner belum diizinkan. Izinkan kamera pada pengaturan situs.';
+      else if(name==='NotReadableError')msg='Kamera sedang digunakan aplikasi lain. Tutup aplikasi yang memakai kamera lalu coba lagi.';
+      else if(name==='NotFoundError')msg='Kamera tidak ditemukan pada perangkat.';
+      status(msg,'error');
+    });
+  }
+  startBtn.addEventListener('click',startCamera);
+  stopBtn.addEventListener('click',stopCamera);
+  cancelBtn.addEventListener('click',function(){stopCamera().then(function(){sendToOpener('SIAP_MEETING_QR_CANCELLED');window.close();});});
+  window.addEventListener('beforeunload',function(){if(running&&scanner)scanner.stop().catch(function(){});});
+  if(!channel)status('Buka halaman ini melalui tombol Mulai Scan QR pada SIAP MEETING.','error');
+  else if(!window.opener)status('Popup tidak terhubung ke SIAP MEETING. Tutup halaman ini dan buka kembali dari aplikasi.','error');
+  else status('Tekan Aktifkan Kamera untuk memulai pemindaian.');
+})();
+</script>
+</body>
+</html>
